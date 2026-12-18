@@ -1,0 +1,236 @@
+name: Stream Clipper
+
+# Run it from the Actions tab (works from a phone browser too): Actions -> Stream Clipper -> Run workflow.
+# Anything not in this form can still be set in the "extra" box, e.g.:  punch=strong sfx=on llm=anthropic min_score=0.4
+# or permanently in a clipper.toml in the repo root (see clipper.example.toml).
+
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        description: "Stream / video link (YouTube, Twitch, Kick, ...). Empty is fine for selftest / doctor"
+        required: false
+        default: ""
+      mode:
+        description: "auto = detect live or VOD | vod | live | analyze = only list the moments | preview = check facecam + layout on this video | selftest / doctor = setup checks"
+        type: choice
+        default: auto
+        options: [auto, vod, live, analyze, preview, selftest, doctor]
+      niche:
+        description: "What counts as a good moment"
+        type: choice
+        default: gaming
+        options: [gaming, irl, podcast, general]
+      style:
+        description: "Editing look: auto picks hype for gaming, clean for IRL, podcast for podcasts"
+        type: choice
+        default: auto
+        options: [auto, hype, clean, podcast, cinematic, minimal]
+      num_clips:
+        description: "VOD: total clips  |  LIVE: clips per recorded segment"
+        default: "5"
+      clip_len:
+        description: "Target length of each clip in seconds (clips follow the hype and may differ a little)"
+        default: "45"
+      start_time:
+        description: "VOD only: start (HH:MM:SS), empty = beginning"
+        required: false
+        default: ""
+      end_time:
+        description: "VOD only: end (HH:MM:SS), empty = until the end"
+        required: false
+        default: ""
+      layout:
+        description: "auto = split when a facecam is found, duo for two people, talk for one speaker, else full-screen smart crop"
+        type: choice
+        default: auto
+        options: [auto, split, pip, fill, blur, talk, duo, letterbox]
+      facecam:
+        description: "Facecam: auto-detect, force the corner it sits in (if auto-detect fails), or none"
+        type: choice
+        default: auto
+        options: [auto, top-left, top-right, bottom-left, bottom-right, none]
+      cam_size:
+        description: "Only for a forced corner: facecam width as % of the screen (20-35 is typical)"
+        default: "25"
+      game_fit:
+        description: "Gameplay panel: smart = follow the action | fill = static crop | wide = whole frame over blur"
+        type: choice
+        default: auto
+        options: [auto, smart, fill, wide]
+      captions:
+        description: "Word-by-word captions"
+        type: boolean
+        default: true
+      caption_style:
+        description: "auto follows the editing style"
+        type: choice
+        default: auto
+        options: [auto, pop, karaoke, minimal, neon, box, bold]
+      hook:
+        description: "Hook headline at the start"
+        type: boolean
+        default: true
+      prompt:
+        description: "Optional: describe what to find, e.g. 'funny rage moments' or 'when he talks about the trade'"
+        required: false
+        default: ""
+      language:
+        description: "Speech language code (auto, en, ur, hi, ar, es, ...)"
+        default: auto
+      whisper_model:
+        description: "Speech model: tiny (fast) | base | small | medium (more accurate, slower)"
+        type: choice
+        default: base
+        options: [tiny, base, small, medium, distil-large-v3, large-v3-turbo]
+      quality:
+        description: "Encoding: auto | fast | high | max (slowest, biggest files)"
+        type: choice
+        default: auto
+        options: [auto, fast, high, max]
+      resolution:
+        description: "Output width: 1080 = 1080x1920, 1440 = 1440x2560"
+        type: choice
+        default: "1080"
+        options: ["1080", "1440"]
+      segment_minutes:
+        description: "LIVE only: record this many minutes, process them while the next segment records"
+        default: "10"
+      live_max_minutes:
+        description: "LIVE only: stop recording after this many minutes (max ~340 per run)"
+        default: "330"
+      auto_continue:
+        description: "LIVE only: when a run hits the 6 h GitHub limit, start a new run automatically"
+        type: boolean
+        default: true
+      chain_index:
+        description: "(internal - leave 0)"
+        default: "0"
+      extra:
+        description: "Any other option as key=value, space separated (python clipper.py --help lists them all)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write   # upload clips to a Release
+  actions: write    # lets a long live run start its own continuation
+
+concurrency:
+  group: clipper-${{ github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  clip:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install ffmpeg + fonts
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y ffmpeg fonts-noto-core fonts-noto-color-emoji
+
+      - name: Install python packages
+        run: pip install -r requirements.txt
+
+      - name: Install MediaPipe Tasks (YuNet remains fallback)
+        run: |
+          # --no-deps avoids adding GUI OpenCV over opencv-python-headless.
+          pip install --no-deps -r requirements-vision.txt
+          python -c "import mediapipe as mp; from mediapipe.tasks.python import vision; print('MediaPipe Tasks ready:', getattr(mp, '__version__', 'unknown'))"
+
+      - name: Cache MediaPipe face-landmarker model
+        uses: actions/cache@v4
+        with:
+          path: work/models/face_landmarker.task
+          key: mediapipe-face-landmarker-float16-v1
+
+      - name: Install optional HandBrake CLI
+        if: contains(inputs.extra, 'post_encode=handbrake')
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y handbrake-cli
+          HandBrakeCLI --version
+
+      - name: Cache speech model
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: hf-whisper-${{ inputs.whisper_model }}-v2
+
+      - name: YouTube cookies (optional secret YT_COOKIES)
+        env:
+          YT_COOKIES: ${{ secrets.YT_COOKIES }}
+        run: |
+          if [ -n "$YT_COOKIES" ]; then printf '%s\n' "$YT_COOKIES" > cookies.txt; echo "cookies loaded"; else echo "no cookies secret set"; fi
+
+      - name: YouTube PO-token helper (anti-bot)
+        if: contains(inputs.url, 'youtu')
+        continue-on-error: true
+        run: |
+          docker run -d --name bgutil -p 4416:4416 brainicism/bgutil-ytdlp-pot-provider
+          pip install -U bgutil-ytdlp-pot-provider
+          sleep 5
+
+      - name: Run clipper
+        env:
+          IN_URL: ${{ inputs.url }}
+          IN_MODE: ${{ inputs.mode }}
+          IN_NICHE: ${{ inputs.niche }}
+          IN_STYLE: ${{ inputs.style }}
+          IN_NUM_CLIPS: ${{ inputs.num_clips }}
+          IN_CLIP_LEN: ${{ inputs.clip_len }}
+          IN_START: ${{ inputs.start_time }}
+          IN_END: ${{ inputs.end_time }}
+          IN_LAYOUT: ${{ inputs.layout }}
+          IN_FACECAM: ${{ inputs.facecam }}
+          IN_CAM_SIZE: ${{ inputs.cam_size }}
+          IN_GAME_FIT: ${{ inputs.game_fit }}
+          IN_CAPTIONS: ${{ inputs.captions }}
+          IN_CAPTION_STYLE: ${{ inputs.caption_style }}
+          IN_HOOK: ${{ inputs.hook }}
+          IN_PROMPT: ${{ inputs.prompt }}
+          IN_LANGUAGE: ${{ inputs.language }}
+          IN_WHISPER_MODEL: ${{ inputs.whisper_model }}
+          IN_QUALITY: ${{ inputs.quality }}
+          IN_RESOLUTION: ${{ inputs.resolution }}
+          IN_SEGMENT_MINUTES: ${{ inputs.segment_minutes }}
+          IN_LIVE_MAX_MINUTES: ${{ inputs.live_max_minutes }}
+          IN_AUTO_CONTINUE: ${{ inputs.auto_continue }}
+          IN_CHAIN_INDEX: ${{ inputs.chain_index }}
+          IN_EXTRA: ${{ inputs.extra }}
+          # optional secrets - set any you have; the first available AI provider is used, none = offline scoring
+          COHERE_API_KEY: ${{ secrets.COHERE_API_KEY }}
+          DEEPGRAM_API_KEY: ${{ secrets.DEEPGRAM_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          LLM_BASE_URL: ${{ secrets.LLM_BASE_URL }}
+          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+          LLM_MODEL: ${{ secrets.LLM_MODEL }}
+          PROXY_URL: ${{ secrets.PROXY_URL }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          GH_TOKEN: ${{ github.token }}
+        run: python clipper.py
+
+      - name: Keep a copy of the clips (7 days)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: clips-${{ github.run_id }}
+          path: |
+            output/
+            !output/**/*.tmp
+          retention-days: 7
+          if-no-files-found: ignore
