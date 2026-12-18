@@ -1,0 +1,23 @@
+# Core (needed for everything)
+numpy
+opencv-python-headless<5
+requests
+# MediaPipe Tasks runtime dependencies. The workflow installs the MediaPipe wheel without
+# its conflicting opencv-contrib-python dependency; this project already uses headless OpenCV.
+absl-py>=2.3,<3
+certifi
+flatbuffers>=25.9,<26
+matplotlib>=3.5
+protobuf>=4.25,<6
+sounddevice>=0.5,<0.6
+
+# Download + live recording
+yt-dlp[default]
+streamlink
+chat-downloader
+
+# Speech (captions, hooks, transcript mining). Also installs onnxruntime, which the optional audio-event model reuses.
+faster-whisper
+
+# Only for Python < 3.11 (clipper.toml support)
+tomli; python_version < "3.11"

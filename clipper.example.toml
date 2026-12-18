@@ -1,0 +1,43 @@
+# Copy this file to  clipper.toml  (same folder as clipper.py) and it is picked up automatically,
+# locally and on GitHub Actions.  Anything you pass on the command line / in the workflow form wins over this file.
+# Every option: python clipper.py --help          (underscores and dashes are interchangeable)
+
+niche = "gaming"            # gaming | irl | podcast | general   - decides what counts as a good moment
+style = "auto"              # auto | hype | clean | podcast | cinematic | minimal  - bundles captions, zooms, grade, sfx
+num_clips = 5
+clip_len = 45               # target seconds; clips follow the hype curve unless length_mode = "fixed"
+min_gap = 25                # seconds between two picked moments
+
+# ---- layout / reframing
+layout = "auto"             # auto | split | pip | fill | blur | talk | duo | letterbox
+facecam = "auto"            # auto | none | top-left | top-right | bottom-left | bottom-right
+# cam_rect = "0.74,0.70,0.25,0.28"   # exact webcam box as x,y,w,h fractions of the frame (beats auto-detect)
+game_fit = "auto"           # auto | smart (follows the action) | fill | wide (whole frame over blur)
+track = true                # dynamic camera that follows faces / action
+
+# ---- captions + hook
+captions = true
+caption_style = "auto"      # auto | pop | karaoke | minimal | neon | box | bold
+profanity = "mask"          # keep | mask | bleep
+hook = true
+# handle = "@yourname"      # small text watermark
+# watermark = "logo.png"    # PNG logo
+
+# ---- editing
+punch = "auto"              # auto | off | subtle | medium | strong   zoom punch-ins on emphasis
+shake = "auto"
+grade = "auto"              # auto | none | clean | pop | cinematic
+sfx = "auto"
+tighten = "auto"            # auto | off | light | medium   remove dead air (jump cuts)
+# music = "music/"          # file or folder, ducked under speech
+loudness = -14.0            # LUFS
+
+# ---- speech + AI (keys come from environment variables / GitHub secrets, never from this file)
+language = "auto"           # spoken/transcription language: auto, en, ur, hi, ar, es ...
+audio_language = "en"       # YouTube audio track to download: en also matches en-US/en-GB; auto = YouTube default
+whisper_model = "base"      # tiny | base | small | medium | distil-large-v3 | large-v3-turbo
+llm = "auto"                # auto | none | cohere | anthropic | openai | gemini | groq | openrouter | ollama | custom
+
+# ---- output
+resolution = 1080           # 1080 -> 1080x1920 | 1440 -> 1440x2560
+quality = "auto"            # auto | fast | high | max

@@ -1,0 +1,2 @@
+# Install after requirements.txt when using the guided browser UI.
+gradio>=5.0,<7
